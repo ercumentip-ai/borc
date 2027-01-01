@@ -1,0 +1,1250 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="robots" content="noindex, nofollow, noarchive, nosnippet">
+    
+    <!-- iOS Web App / Ana Ekrana Ekle Ayarları -->
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Dolar Borç">
+    <meta name="theme-color" id="metaThemeColor" content="#0f172a">
+    
+    <!-- Özel iOS Ana Ekran İkonu (Dinamik Canvas PNG) -->
+    <link id="appleTouchIcon" rel="apple-touch-icon" sizes="180x180" href="">
+    <link id="standardFavicon" rel="icon" type="image/png" href="">
+    
+    <title>Dolar Borç Takip</title>
+    
+    <!-- Tailwind CSS & Gerekli Kütüphaneler -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class'
+        };
+    </script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+    
+    <script>
+        // iOS Safari Ana Ekrana Ekleme İçin Özel 512x512 Dolar Borç İkonu Üretici
+        (function generateDollarAppIcon() {
+            try {
+                const canvas = document.createElement('canvas');
+                canvas.width = 512;
+                canvas.height = 512;
+                const ctx = canvas.getContext('2d');
+
+                // Koyu Zümrüt & Lacivert Gradyan Arka Plan
+                const grad = ctx.createLinearGradient(0, 0, 512, 512);
+                grad.addColorStop(0, '#0f172a');
+                grad.addColorStop(1, '#065f46');
+                ctx.fillStyle = grad;
+                ctx.fillRect(0, 0, 512, 512);
+
+                // Üst Işık Yansıması
+                const glow = ctx.createRadialGradient(130, 110, 20, 256, 256, 400);
+                glow.addColorStop(0, 'rgba(16, 185, 129, 0.35)');
+                glow.addColorStop(1, 'rgba(16, 185, 129, 0)');
+                ctx.fillStyle = glow;
+                ctx.fillRect(0, 0, 512, 512);
+
+                // Orta Daire Çerçevesi
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
+                ctx.beginPath();
+                ctx.arc(256, 256, 165, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.strokeStyle = '#10b981';
+                ctx.lineWidth = 10;
+                ctx.beginPath();
+                ctx.arc(256, 256, 165, 0, Math.PI * 2);
+                ctx.stroke();
+
+                // Dolar Simgesi ($)
+                ctx.fillStyle = '#FFFFFF';
+                ctx.font = 'bold 210px -apple-system, BlinkMacSystemFont, sans-serif';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText('$', 256, 268);
+
+                const dataUrl = canvas.toDataURL('image/png');
+                const appleIcon = document.getElementById('appleTouchIcon');
+                const favIcon = document.getElementById('standardFavicon');
+                if (appleIcon) appleIcon.href = dataUrl;
+                if (favIcon) favIcon.href = dataUrl;
+            } catch (e) {
+                console.error('İkon oluşturulamadı:', e);
+            }
+        })();
+
+        // İlk yüklemede tema kontrolü (Flash önleme)
+        (function applyInitialTheme() {
+            const savedTheme = localStorage.getItem('borc_theme');
+            const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+            if (savedTheme === 'dark' || (!savedTheme && prefersDark)) {
+                document.documentElement.classList.add('dark');
+            }
+        })();
+    </script>
+
+    <style>
+        * {
+            -webkit-tap-highlight-color: transparent;
+            box-sizing: border-box;
+        }
+        body { 
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; 
+            padding-top: env(safe-area-inset-top);
+            padding-bottom: calc(88px + env(safe-area-inset-bottom));
+        }
+        .tabular-nums { font-variant-numeric: tabular-nums; }
+        input, select { font-size: 16px !important; }
+        @keyframes shake {
+            0%, 100% { transform: translateX(0); }
+            25% { transform: translateX(-8px); }
+            50% { transform: translateX(8px); }
+            75% { transform: translateX(-6px); }
+        }
+        .animate-shake { animation: shake 0.3s ease-in-out; }
+    </style>
+</head>
+<body class="bg-slate-100 dark:bg-slate-950 text-slate-800 dark:text-slate-100 transition-colors duration-200">
+
+    <!-- PIN KİLİDİ EKRANI (Varsayılan: 1453, Sıfırlama butonu yok, Cihazı Hatırla aktif) -->
+    <div id="pinScreen" class="fixed inset-0 bg-slate-900 text-white z-50 flex flex-col items-center justify-center p-6 select-none" style="padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom);">
+        <div class="w-full max-w-xs text-center">
+            <div class="w-16 h-16 bg-emerald-500/20 text-emerald-400 rounded-2xl flex items-center justify-center mx-auto mb-4 text-3xl shadow-inner border border-emerald-500/30">🔒</div>
+            <h1 id="pinTitle" class="text-2xl font-bold mb-1.5 tracking-tight">Dolar Borç Takip</h1>
+            <p id="pinSubtitle" class="text-slate-400 text-sm mb-6">Devam etmek için 4 haneli PIN girin</p>
+            
+            <!-- 4 Haneli Nokta Göstergesi -->
+            <div class="flex justify-center gap-4 mb-6" id="pinDots">
+                <div class="w-4 h-4 rounded-full border-2 border-slate-500 transition-all"></div>
+                <div class="w-4 h-4 rounded-full border-2 border-slate-500 transition-all"></div>
+                <div class="w-4 h-4 rounded-full border-2 border-slate-500 transition-all"></div>
+                <div class="w-4 h-4 rounded-full border-2 border-slate-500 transition-all"></div>
+            </div>
+
+            <!-- Bu Cihazı Hatırla Seçeneği -->
+            <div class="flex items-center justify-center mb-6">
+                <label class="inline-flex items-center gap-2.5 cursor-pointer bg-slate-800/80 px-4 py-2 rounded-full border border-slate-700/80 active:scale-95 transition">
+                    <input type="checkbox" id="rememberDeviceCheckbox" class="w-4 h-4 rounded accent-emerald-500 cursor-pointer">
+                    <span class="text-xs font-medium text-slate-300">Bu cihazı hatırla</span>
+                </label>
+            </div>
+
+            <!-- Dokunmatik Sayı Tuş Takımı -->
+            <div class="grid grid-cols-3 gap-3 max-w-[264px] mx-auto">
+                <button type="button" onclick="pressPin('1')" class="h-14 rounded-2xl bg-slate-800 active:bg-emerald-600 text-xl font-semibold transition shadow-sm">1</button>
+                <button type="button" onclick="pressPin('2')" class="h-14 rounded-2xl bg-slate-800 active:bg-emerald-600 text-xl font-semibold transition shadow-sm">2</button>
+                <button type="button" onclick="pressPin('3')" class="h-14 rounded-2xl bg-slate-800 active:bg-emerald-600 text-xl font-semibold transition shadow-sm">3</button>
+                <button type="button" onclick="pressPin('4')" class="h-14 rounded-2xl bg-slate-800 active:bg-emerald-600 text-xl font-semibold transition shadow-sm">4</button>
+                <button type="button" onclick="pressPin('5')" class="h-14 rounded-2xl bg-slate-800 active:bg-emerald-600 text-xl font-semibold transition shadow-sm">5</button>
+                <button type="button" onclick="pressPin('6')" class="h-14 rounded-2xl bg-slate-800 active:bg-emerald-600 text-xl font-semibold transition shadow-sm">6</button>
+                <button type="button" onclick="pressPin('7')" class="h-14 rounded-2xl bg-slate-800 active:bg-emerald-600 text-xl font-semibold transition shadow-sm">7</button>
+                <button type="button" onclick="pressPin('8')" class="h-14 rounded-2xl bg-slate-800 active:bg-emerald-600 text-xl font-semibold transition shadow-sm">8</button>
+                <button type="button" onclick="pressPin('9')" class="h-14 rounded-2xl bg-slate-800 active:bg-emerald-600 text-xl font-semibold transition shadow-sm">9</button>
+                <div class="h-14"></div>
+                <button type="button" onclick="pressPin('0')" class="h-14 rounded-2xl bg-slate-800 active:bg-emerald-600 text-xl font-semibold transition shadow-sm">0</button>
+                <button type="button" onclick="deletePin()" class="h-14 rounded-2xl bg-slate-800/60 active:bg-rose-600 text-lg font-semibold transition">⌫</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ANA UYGULAMA İÇERİĞİ -->
+    <div id="appContent" class="hidden max-w-6xl mx-auto p-3 sm:p-6">
+        
+        <!-- ÜST BAR (Başlık, Bağlantı Durumu, Tema, Güvenlik, Excel, PDF) -->
+        <header class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
+            <div>
+                <div class="flex items-center gap-2.5 flex-wrap">
+                    <h1 class="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white tracking-tight">Dolar Borç Takip</h1>
+                    <!-- Çevrimiçi / Çevrimdışı Eşitleme Rozeti -->
+                    <button type="button" id="syncStatusBadge" onclick="syncOfflineQueue(true)" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 transition active:scale-95">
+                        <span id="syncStatusDot" class="w-2 h-2 rounded-full bg-emerald-500"></span>
+                        <span id="syncStatusText">Çevrimiçi</span>
+                    </button>
+                </div>
+                <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5" id="liveRateInfo">Güncel kur yükleniyor...</p>
+            </div>
+
+            <!-- Araç Çubuğu Butonları -->
+            <div class="flex flex-wrap items-center gap-2">
+                <!-- Gece / Gündüz Modu -->
+                <button type="button" onclick="toggleTheme()" id="themeToggleBtn" title="Gece / Gündüz Modu" class="p-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 rounded-xl shadow-xs active:scale-95 transition">
+                    🌙
+                </button>
+
+                <!-- Güvenlik / PIN Yönetimi -->
+                <button type="button" onclick="openSecurityModal()" title="PIN ve Cihaz Güvenliği" class="px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-semibold rounded-xl shadow-xs active:scale-95 transition">
+                    🔐 PIN
+                </button>
+
+                <!-- Excel İçe Aktar (Gizli Input + Tetikleyici) -->
+                <input type="file" id="excelImportInput" accept=".xlsx,.xls,.csv" class="hidden" onchange="handleExcelImport(event)">
+                <button type="button" onclick="document.getElementById('excelImportInput').click()" class="px-3 py-2 bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm font-semibold rounded-xl shadow-xs active:scale-95 transition">
+                    📥 İçe Aktar
+                </button>
+
+                <!-- Excel Dışa Aktar -->
+                <button type="button" onclick="exportToExcel()" class="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold rounded-xl shadow-xs active:scale-95 transition">
+                    📊 Excel
+                </button>
+
+                <!-- PDF Paylaş / İndir -->
+                <button type="button" onclick="exportToPDF()" class="px-3 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-semibold rounded-xl shadow-xs active:scale-95 transition">
+                    📄 PDF
+                </button>
+            </div>
+        </header>
+
+        <!-- 4 ÖZET KARTI -->
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
+            <div class="bg-white dark:bg-slate-900 p-4 rounded-2xl shadow-xs border border-slate-200/80 dark:border-slate-800">
+                <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">KALAN BORÇ ($)</div>
+                <div id="summaryKalanUsd" class="text-xl sm:text-2xl font-bold text-blue-600 dark:text-blue-400 tabular-nums">$ 0,00</div>
+            </div>
+            <div class="bg-white dark:bg-slate-900 p-4 rounded-2xl shadow-xs border border-slate-200/80 dark:border-slate-800">
+                <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">GÜNCEL TL KARŞILIĞI</div>
+                <div id="summaryKalanTl" class="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white tabular-nums">₺ 0</div>
+            </div>
+            <div class="bg-white dark:bg-slate-900 p-4 rounded-2xl shadow-xs border border-slate-200/80 dark:border-slate-800">
+                <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">TOPLAM ÖDENEN ($)</div>
+                <div id="summaryOdenenUsd" class="text-xl sm:text-2xl font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">$ 0,00</div>
+            </div>
+            <div class="bg-white dark:bg-slate-900 p-4 rounded-2xl shadow-xs border border-slate-200/80 dark:border-slate-800">
+                <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">TOPLAM ANA BORÇ ($)</div>
+                <div id="summaryToplamBorcUsd" class="text-xl sm:text-2xl font-bold text-slate-700 dark:text-slate-200 tabular-nums">$ 0,00</div>
+            </div>
+        </div>
+
+        <!-- İŞLEM EKLEME / DÜZENLEME FORMU -->
+        <div id="formContainer" class="bg-white dark:bg-slate-900 p-4 sm:p-5 rounded-2xl shadow-xs border border-slate-200/80 dark:border-slate-800 mb-6 transition-all">
+            <div id="editBanner" class="hidden mb-3 px-3 py-2 bg-amber-100 dark:bg-amber-900/40 text-amber-900 dark:text-amber-200 rounded-xl text-xs sm:text-sm font-semibold flex items-center justify-between border border-amber-200 dark:border-amber-800">
+                <span>✏️ Seçili satırı düzenliyorsunuz</span>
+                <button type="button" onclick="cancelEdit()" class="text-amber-700 dark:text-amber-300 underline font-bold">Vazgeç</button>
+            </div>
+
+            <div class="flex gap-2 mb-4 border-b border-slate-100 dark:border-slate-800 pb-3">
+                <button type="button" id="tabOdeme" onclick="switchFormMode('odeme')" class="flex-1 py-2.5 px-3 rounded-xl text-sm font-semibold bg-blue-600 text-white transition">
+                    💸 Ödeme Ekle
+                </button>
+                <button type="button" id="tabBorc" onclick="switchFormMode('borc_ekleme')" class="flex-1 py-2.5 px-3 rounded-xl text-sm font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition">
+                    ➕ Yeni Borç Ekle
+                </button>
+            </div>
+
+            <form id="transactionForm" onsubmit="handleFormSubmit(event)" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+                <input type="hidden" id="editingId" value="">
+                <input type="hidden" id="islemTuru" value="odeme">
+                
+                <div>
+                    <label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Tarih</label>
+                    <input type="date" id="tarih" required onchange="fetchRateForDate(this.value)" class="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none">
+                </div>
+
+                <div>
+                    <label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Açıklama / Not</label>
+                    <input type="text" id="aciklama" placeholder="Örn: 2026 Prim / Araba" class="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none">
+                </div>
+
+                <div class="odeme-field">
+                    <label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Aylık Ödeme (₺)</label>
+                    <input type="text" inputmode="decimal" id="aylikTl" placeholder="10.000" oninput="formatNumberInput(this)" class="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none tabular-nums">
+                </div>
+
+                <div class="odeme-field">
+                    <label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Prim Ödemesi (₺)</label>
+                    <input type="text" inputmode="decimal" id="primTl" placeholder="47.000" oninput="formatNumberInput(this)" class="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none tabular-nums">
+                </div>
+
+                <div class="odeme-field">
+                    <label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Elden Ödeme ($)</label>
+                    <input type="text" inputmode="decimal" id="eldenUsd" placeholder="500" oninput="formatNumberInput(this)" class="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none tabular-nums">
+                </div>
+
+                <div class="borc-field hidden sm:col-span-3">
+                    <label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Eklenecek Borç Tutarı ($)</label>
+                    <input type="text" inputmode="decimal" id="eklenenBorcUsd" placeholder="20.000" oninput="formatNumberInput(this)" class="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none tabular-nums">
+                </div>
+
+                <div>
+                    <label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1 flex justify-between">
+                        <span>Dolar Kuru (₺)</span>
+                        <button type="button" onclick="fetchRateForDate(document.getElementById('tarih').value, true)" class="text-blue-600 dark:text-blue-400 hover:underline font-semibold">Kur Çek</button>
+                    </label>
+                    <input type="text" inputmode="decimal" id="kur" required placeholder="35,50" oninput="formatRateInput(this)" class="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none tabular-nums">
+                </div>
+
+                <div class="sm:col-span-2 lg:col-span-6 flex justify-end gap-2 mt-1">
+                    <button type="button" id="cancelEditBtn" onclick="cancelEdit()" class="hidden px-5 py-2.5 bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 text-slate-800 dark:text-slate-100 font-semibold rounded-xl transition">
+                        İptal
+                    </button>
+                    <button type="submit" id="submitBtn" class="w-full sm:w-auto px-6 py-2.5 bg-slate-900 dark:bg-emerald-600 hover:bg-slate-800 dark:hover:bg-emerald-500 text-white font-semibold rounded-xl shadow-xs transition">
+                        Kaydet ve Hesapla
+                    </button>
+                </div>
+            </form>
+        </div>
+
+        <!-- HAREKET TABLOSU -->
+        <div class="bg-white dark:bg-slate-900 rounded-2xl shadow-xs border border-slate-200/80 dark:border-slate-800 overflow-hidden">
+            <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse whitespace-nowrap text-xs sm:text-sm">
+                    <thead>
+                        <tr class="bg-cyan-500 dark:bg-cyan-700 text-slate-950 dark:text-white font-bold border-b border-slate-300 dark:border-slate-700">
+                            <th class="py-3 px-3 border-r border-cyan-600/30">TARİH</th>
+                            <th class="py-3 px-3 border-r border-cyan-600/30">AYLIK / NOT</th>
+                            <th class="py-3 px-3 border-r border-cyan-600/30 text-right">PRİM</th>
+                            <th class="py-3 px-3 border-r border-cyan-600/30 text-right">KUR</th>
+                            <th class="py-3 px-3 border-r border-cyan-600/30 text-right">ELDEN $</th>
+                            <th class="py-3 px-3 border-r border-cyan-600/30 text-right">T.ÖDEME ($)</th>
+                            <th class="py-3 px-3 border-r border-cyan-600/30 bg-blue-500 dark:bg-blue-700 text-white text-right">KALAN $</th>
+                            <th class="py-3 px-3 border-r border-cyan-600/30 text-right">TL KALAN</th>
+                            <th class="py-3 px-3 text-center">İŞLEM</th>
+                        </tr>
+                    </thead>
+                    <tbody id="tableBody" class="divide-y divide-slate-200 dark:divide-slate-800 tabular-nums">
+                        <tr>
+                            <td colspan="9" class="py-8 text-center text-slate-400">Veriler yükleniyor...</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- GÜVENLİK & PIN DEĞİŞTİRME MODALI -->
+    <div id="securityModal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+        <div class="bg-white dark:bg-slate-900 rounded-3xl max-w-sm w-full overflow-hidden shadow-2xl border border-slate-200 dark:border-slate-800 p-5">
+            <div class="flex items-center justify-between mb-4">
+                <h3 class="text-base font-bold text-slate-900 dark:text-white">🔐 PIN ve Cihaz Güvenliği</h3>
+                <button type="button" onclick="closeSecurityModal()" class="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 font-bold">✕</button>
+            </div>
+
+            <!-- Cihaz Hatırlama Durumu -->
+            <div class="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 mb-4 flex items-center justify-between">
+                <div>
+                    <div class="text-xs font-bold text-slate-800 dark:text-slate-200">Bu Cihazı Hatırla</div>
+                    <div id="deviceRememberStatusText" class="text-[11px] text-slate-500 dark:text-slate-400">Açılışta PIN sorulmaz</div>
+                </div>
+                <input type="checkbox" id="modalRememberDeviceToggle" onchange="toggleRememberDeviceFromModal(this.checked)" class="w-5 h-5 accent-emerald-600 rounded cursor-pointer">
+            </div>
+
+            <!-- PIN Değiştirme Formu -->
+            <form onsubmit="handleChangePinSubmit(event)" class="space-y-3 mb-4">
+                <div class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">PIN Şifresini Değiştir</div>
+                <div>
+                    <input type="password" inputmode="numeric" maxlength="4" pattern="\d{4}" id="currentPinInput" required placeholder="Mevcut 4 haneli PIN" class="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-center tracking-widest font-bold outline-none focus:ring-2 focus:ring-emerald-500">
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                    <input type="password" inputmode="numeric" maxlength="4" pattern="\d{4}" id="newPinInput" required placeholder="Yeni PIN" class="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-center tracking-widest font-bold outline-none focus:ring-2 focus:ring-emerald-500">
+                    <input type="password" inputmode="numeric" maxlength="4" pattern="\d{4}" id="confirmNewPinInput" required placeholder="Yeni PIN Tekrar" class="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-center tracking-widest font-bold outline-none focus:ring-2 focus:ring-emerald-500">
+                </div>
+                <button type="submit" class="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition">
+                    Yeni PIN Kaydet
+                </button>
+            </form>
+
+            <!-- Hemen Kilitle Butonu -->
+            <div class="pt-3 border-t border-slate-200 dark:border-slate-800 flex gap-2">
+                <button type="button" onclick="lockAppNow()" class="flex-1 py-2.5 bg-slate-900 dark:bg-slate-800 text-white text-xs font-bold rounded-xl transition">
+                    🔒 Uygulamayı Kilitle
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- iOS UYUMLU ÖZEL ONAY PENCERESİ -->
+    <div id="customConfirmModal" class="fixed inset-0 z-50 hidden items-center justify-center p-6 bg-black/50 backdrop-blur-xs">
+        <div class="bg-white dark:bg-slate-900 rounded-3xl max-w-xs w-full overflow-hidden shadow-2xl text-center border border-slate-200 dark:border-slate-800">
+            <div class="p-5">
+                <h4 id="confirmModalTitle" class="text-base font-bold text-slate-900 dark:text-white">Emin misiniz?</h4>
+                <p id="confirmModalMsg" class="text-xs text-slate-500 dark:text-slate-400 mt-1.5 leading-relaxed"></p>
+            </div>
+            <div class="grid grid-cols-2 border-t border-slate-200 dark:border-slate-800 text-sm">
+                <button type="button" onclick="closeCustomConfirm()" class="py-3.5 font-medium text-blue-600 dark:text-blue-400 border-r border-slate-200 dark:border-slate-800 active:bg-slate-100 dark:active:bg-slate-800">Vazgeç</button>
+                <button type="button" id="confirmModalOkBtn" class="py-3.5 font-bold text-rose-600 dark:text-rose-400 active:bg-slate-100 dark:active:bg-slate-800">Onayla</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- iOS UYUMLU TOAST BİLDİRİMİ -->
+    <div id="toastBanner" class="fixed top-12 inset-x-0 z-50 flex justify-center pointer-events-none transition-all duration-300 opacity-0 -translate-y-4">
+        <div id="toastBox" class="bg-slate-900/95 text-white text-xs font-semibold px-4 py-2.5 rounded-full shadow-lg">
+            <span id="toastMessage">Bilgi</span>
+        </div>
+    </div>
+
+    <script>
+        // ==========================================
+        // 1. SUPABASE YAPILANDIRMASI (Dinamik Endpoint)
+        // ==========================================
+        const PROJECT_REF = 'dhzwbzcawvpakhcyttfb';
+        const SUPABASE_ENDPOINT = 'https://' + PROJECT_REF + '.supabase.co';
+        const SUPABASE_ANON_KEY = 'sb_publishable_FnwhTjyYWIPdIcTMmBX7ww_9aukRR4z';
+        const TABLE_NAME = 'borc_hareketleri';
+        const supabaseClient = window.supabase.createClient(SUPABASE_ENDPOINT, SUPABASE_ANON_KEY);
+
+        // ==========================================
+        // 2. UYGULAMA DURUMU & LOCALSTORAGE ANAHTARLARI
+        // ==========================================
+        const STORAGE_KEYS = {
+            PIN: 'borc_app_pin',
+            REMEMBER: 'borc_remember_device',
+            THEME: 'borc_theme',
+            CACHE: 'borc_cached_rows',
+            QUEUE: 'borc_offline_queue'
+        };
+
+        let currentRate = 35.00;
+        let rawRows = [];
+        let calculatedRows = [];
+        let enteredPin = '';
+        let isSyncing = false;
+
+        // ==========================================
+        // 3. ÖZEL iOS TOAST & ONAY PENCERESİ
+        // ==========================================
+        let toastTimer;
+        function showToast(msg, isError = false) {
+            const banner = document.getElementById('toastBanner');
+            const box = document.getElementById('toastBox');
+            document.getElementById('toastMessage').innerText = msg;
+            box.className = isError
+                ? 'bg-rose-600 text-white text-xs font-semibold px-4 py-2.5 rounded-full shadow-lg'
+                : 'bg-slate-900/95 dark:bg-emerald-600 text-white text-xs font-semibold px-4 py-2.5 rounded-full shadow-lg';
+            banner.classList.remove('opacity-0', '-translate-y-4');
+            clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => {
+                banner.classList.add('opacity-0', '-translate-y-4');
+            }, 2600);
+        }
+
+        function showCustomConfirm(title, message, onConfirm) {
+            document.getElementById('confirmModalTitle').innerText = title;
+            document.getElementById('confirmModalMsg').innerText = message;
+            const modal = document.getElementById('customConfirmModal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+            document.getElementById('confirmModalOkBtn').onclick = () => {
+                closeCustomConfirm();
+                onConfirm();
+            };
+        }
+
+        function closeCustomConfirm() {
+            const modal = document.getElementById('customConfirmModal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+        // ==========================================
+        // 4. GECE / GÜNDÜZ MODU (DARK MODE)
+        // ==========================================
+        function updateThemeUI() {
+            const isDark = document.documentElement.classList.contains('dark');
+            const btn = document.getElementById('themeToggleBtn');
+            const metaTheme = document.getElementById('metaThemeColor');
+            if (btn) btn.innerText = isDark ? '☀️' : '🌙';
+            if (metaTheme) metaTheme.setAttribute('content', isDark ? '#020617' : '#0f172a');
+        }
+
+        function toggleTheme() {
+            const html = document.documentElement;
+            html.classList.toggle('dark');
+            const isDark = html.classList.contains('dark');
+            localStorage.setItem(STORAGE_KEYS.THEME, isDark ? 'dark' : 'light');
+            updateThemeUI();
+        }
+
+        // ==========================================
+        // 5. PIN KİLİDİ (Varsayılan: 1453 & Cihaz Hatırlama)
+        // ==========================================
+        function initPin() {
+            updateThemeUI();
+            if (!localStorage.getItem(STORAGE_KEYS.PIN)) {
+                localStorage.setItem(STORAGE_KEYS.PIN, '1453');
+            }
+
+            const isRemembered = localStorage.getItem(STORAGE_KEYS.REMEMBER) === 'true';
+            document.getElementById('rememberDeviceCheckbox').checked = isRemembered;
+
+            if (isRemembered) {
+                unlockApp();
+            }
+        }
+
+        function pressPin(num) {
+            if (enteredPin.length < 4) {
+                enteredPin += num;
+                updatePinDots();
+                if (enteredPin.length === 4) {
+                    setTimeout(verifyPin, 140);
+                }
+            }
+        }
+
+        function deletePin() {
+            enteredPin = enteredPin.slice(0, -1);
+            updatePinDots();
+        }
+
+        function updatePinDots() {
+            const dots = document.getElementById('pinDots').children;
+            for (let i = 0; i < 4; i++) {
+                dots[i].className = i < enteredPin.length
+                    ? 'w-4 h-4 rounded-full bg-emerald-400 border-2 border-emerald-400 scale-110 transition-all'
+                    : 'w-4 h-4 rounded-full border-2 border-slate-500 transition-all';
+            }
+        }
+
+        function verifyPin() {
+            const savedPin = localStorage.getItem(STORAGE_KEYS.PIN) || '1453';
+            if (enteredPin === savedPin) {
+                const rememberChecked = document.getElementById('rememberDeviceCheckbox').checked;
+                localStorage.setItem(STORAGE_KEYS.REMEMBER, rememberChecked ? 'true' : 'false');
+                enteredPin = '';
+                updatePinDots();
+                unlockApp();
+            } else {
+                const dotsWrap = document.getElementById('pinDots');
+                dotsWrap.classList.add('animate-shake');
+                setTimeout(() => dotsWrap.classList.remove('animate-shake'), 350);
+                showToast('Hatalı PIN!', true);
+                enteredPin = '';
+                updatePinDots();
+            }
+        }
+
+        function unlockApp() {
+            document.getElementById('pinScreen').classList.add('hidden');
+            document.getElementById('appContent').classList.remove('hidden');
+            document.getElementById('tarih').valueAsDate = new Date();
+            updateNetworkStatusUI();
+            fetchLiveRate();
+            loadTransactions();
+        }
+
+        function lockAppNow() {
+            closeSecurityModal();
+            enteredPin = '';
+            updatePinDots();
+            document.getElementById('rememberDeviceCheckbox').checked = localStorage.getItem(STORAGE_KEYS.REMEMBER) === 'true';
+            document.getElementById('appContent').classList.add('hidden');
+            document.getElementById('pinScreen').classList.remove('hidden');
+        }
+
+        function openSecurityModal() {
+            const isRemembered = localStorage.getItem(STORAGE_KEYS.REMEMBER) === 'true';
+            document.getElementById('modalRememberDeviceToggle').checked = isRemembered;
+            document.getElementById('deviceRememberStatusText').innerText = isRemembered
+                ? 'Aktif: Açılışta PIN sorulmuyor'
+                : 'Kapalı: Her açılışta PIN sorulur';
+            document.getElementById('currentPinInput').value = '';
+            document.getElementById('newPinInput').value = '';
+            document.getElementById('confirmNewPinInput').value = '';
+            const modal = document.getElementById('securityModal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+
+        function closeSecurityModal() {
+            const modal = document.getElementById('securityModal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+        function toggleRememberDeviceFromModal(checked) {
+            localStorage.setItem(STORAGE_KEYS.REMEMBER, checked ? 'true' : 'false');
+            document.getElementById('deviceRememberStatusText').innerText = checked
+                ? 'Aktif: Açılışta PIN sorulmuyor'
+                : 'Kapalı: Her açılışta PIN sorulur';
+            showToast(checked ? 'Bu cihaz güvenilir olarak kaydedildi' : 'Cihaz hatırlama kapatıldı');
+        }
+
+        function handleChangePinSubmit(e) {
+            e.preventDefault();
+            const currentVal = document.getElementById('currentPinInput').value.trim();
+            const newVal = document.getElementById('newPinInput').value.trim();
+            const confirmVal = document.getElementById('confirmNewPinInput').value.trim();
+            const savedPin = localStorage.getItem(STORAGE_KEYS.PIN) || '1453';
+
+            if (currentVal !== savedPin) {
+                showToast('Mevcut PIN hatalı!', true);
+                return;
+            }
+            if (!/^\d{4}$/.test(newVal)) {
+                showToast('Yeni PIN 4 rakamdan oluşmalıdır!', true);
+                return;
+            }
+            if (newVal !== confirmVal) {
+                showToast('Yeni PIN tekrarı eşleşmiyor!', true);
+                return;
+            }
+
+            localStorage.setItem(STORAGE_KEYS.PIN, newVal);
+            closeSecurityModal();
+            showToast('PIN şifreniz başarıyla güncellendi');
+        }
+
+        // ==========================================
+        // 6. ÇEVRİMDIŞI KUYRUK (OFFLINE SYNC) SİSTEMİ
+        // ==========================================
+        function getOfflineQueue() {
+            try {
+                return JSON.parse(localStorage.getItem(STORAGE_KEYS.QUEUE) || '[]');
+            } catch {
+                return [];
+            }
+        }
+
+        function saveOfflineQueue(queue) {
+            localStorage.setItem(STORAGE_KEYS.QUEUE, JSON.stringify(queue));
+            updateNetworkStatusUI();
+        }
+
+        function getCachedRows() {
+            try {
+                return JSON.parse(localStorage.getItem(STORAGE_KEYS.CACHE) || '[]');
+            } catch {
+                return [];
+            }
+        }
+
+        function saveCachedRows(rows) {
+            localStorage.setItem(STORAGE_KEYS.CACHE, JSON.stringify(rows));
+        }
+
+        function updateNetworkStatusUI() {
+            const badge = document.getElementById('syncStatusBadge');
+            const dot = document.getElementById('syncStatusDot');
+            const text = document.getElementById('syncStatusText');
+            if (!badge) return;
+
+            const queueLen = getOfflineQueue().length;
+            const online = navigator.onLine;
+
+            if (!online) {
+                badge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-300 border border-amber-200 dark:border-amber-800 transition';
+                dot.className = 'w-2 h-2 rounded-full bg-amber-500 animate-pulse';
+                text.innerText = queueLen > 0 ? `Çevrimdışı (${queueLen} bekliyor)` : 'Çevrimdışı Mod';
+            } else if (queueLen > 0) {
+                badge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-100 text-blue-800 dark:bg-blue-900/50 dark:text-blue-300 border border-blue-200 dark:border-blue-800 transition';
+                dot.className = 'w-2 h-2 rounded-full bg-blue-500 animate-ping';
+                text.innerText = `Eşitleniyor (${queueLen})`;
+            } else {
+                badge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 transition';
+                dot.className = 'w-2 h-2 rounded-full bg-emerald-500';
+                text.innerText = 'Çevrimiçi';
+            }
+        }
+
+        function enqueueOfflineAction(action) {
+            const queue = getOfflineQueue();
+            if (action.type === 'update' && String(action.id).startsWith('local_')) {
+                const idx = queue.findIndex(q => q.type === 'insert' && q.tempId === action.id);
+                if (idx !== -1) {
+                    queue[idx].payload = { ...queue[idx].payload, ...action.payload };
+                    saveOfflineQueue(queue);
+                    return;
+                }
+            }
+            if (action.type === 'delete' && String(action.id).startsWith('local_')) {
+                const filtered = queue.filter(q => !(q.tempId === action.id || q.id === action.id));
+                saveOfflineQueue(filtered);
+                return;
+            }
+            queue.push(action);
+            saveOfflineQueue(queue);
+        }
+
+        async function syncOfflineQueue(manualTrigger = false) {
+            updateNetworkStatusUI();
+            if (!navigator.onLine) {
+                if (manualTrigger) showToast('İnternet bağlantısı yok, işlemler kuyrukta güvende.', true);
+                return;
+            }
+
+            const queue = getOfflineQueue();
+            if (queue.length === 0) {
+                if (manualTrigger) showToast('Tüm veriler bulutla güncel');
+                return;
+            }
+
+            if (isSyncing) return;
+            isSyncing = true;
+            updateNetworkStatusUI();
+
+            const remaining = [];
+            let syncedCount = 0;
+
+            for (const item of queue) {
+                try {
+                    if (item.type === 'insert') {
+                        const { error } = await supabaseClient.from(TABLE_NAME).insert([item.payload]);
+                        if (error) throw error;
+                        syncedCount++;
+                    } else if (item.type === 'update') {
+                        const { error } = await supabaseClient.from(TABLE_NAME).update(item.payload).eq('id', item.id);
+                        if (error) throw error;
+                        syncedCount++;
+                    } else if (item.type === 'delete') {
+                        const { error } = await supabaseClient.from(TABLE_NAME).delete().eq('id', item.id);
+                        if (error) throw error;
+                        syncedCount++;
+                    }
+                } catch (err) {
+                    console.warn('Kuyruk öğesi eşitlenemedi:', err);
+                    remaining.push(item);
+                }
+            }
+
+            saveOfflineQueue(remaining);
+            isSyncing = false;
+
+            if (syncedCount > 0) {
+                showToast(`${syncedCount} çevrimdışı işlem buluta eşitlendi`);
+                await loadTransactions(true);
+            }
+        }
+
+        window.addEventListener('online', () => {
+            updateNetworkStatusUI();
+            syncOfflineQueue(false);
+            fetchLiveRate();
+        });
+        window.addEventListener('offline', () => {
+            updateNetworkStatusUI();
+            showToast('Çevrimdışı moda geçildi. Kayıtlar cihazda tutulacak.');
+        });
+
+        // ==========================================
+        // 7. SAYI FORMATLAMA YARDIMCILARI
+        // ==========================================
+        function formatTR(num, decimals = 0) {
+            if (num === null || num === undefined || isNaN(num)) return '0';
+            return Number(num).toLocaleString('tr-TR', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+        }
+
+        function parseTRNumber(str) {
+            if (typeof str === 'number') return str;
+            if (!str) return 0;
+            return parseFloat(str.toString().replace(/\./g, '').replace(',', '.')) || 0;
+        }
+
+        function formatNumberInput(input) {
+            let val = input.value.replace(/[^0-9,]/g, '');
+            const parts = val.split(',');
+            parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+            if (parts.length > 2) parts.length = 2;
+            input.value = parts.join(',');
+        }
+
+        function formatRateInput(input) {
+            let val = input.value.replace(/[^0-9,]/g, '');
+            const parts = val.split(',');
+            if (parts.length > 2) parts.length = 2;
+            input.value = parts.join(',');
+        }
+
+        // ==========================================
+        // 8. CANLI VE TARİHSEL USD/TRY KURU
+        // ==========================================
+        async function fetchLiveRate() {
+            const cachedRate = localStorage.getItem('borc_last_rate');
+            if (cachedRate) {
+                currentRate = Number(cachedRate);
+                if (!document.getElementById('editingId').value) {
+                    document.getElementById('kur').value = formatTR(currentRate, 2);
+                }
+            }
+
+            if (!navigator.onLine) {
+                document.getElementById('liveRateInfo').innerText = `Son Kayıtlı USD/TRY Kuru: ₺${formatTR(currentRate, 2)}`;
+                return;
+            }
+
+            try {
+                const res = await fetch('https://open.er-api.com/v6/latest/USD');
+                const data = await res.json();
+                if (data && data.rates && data.rates.TRY) {
+                    currentRate = Number(data.rates.TRY.toFixed(2));
+                    localStorage.setItem('borc_last_rate', String(currentRate));
+                    if (!document.getElementById('editingId').value) {
+                        document.getElementById('kur').value = formatTR(currentRate, 2);
+                    }
+                    document.getElementById('liveRateInfo').innerText = `Canlı USD/TRY Kuru: ₺${formatTR(currentRate, 2)}`;
+                    if (calculatedRows.length > 0) renderSummary();
+                }
+            } catch (e) {
+                document.getElementById('liveRateInfo').innerText = `Kayıtlı USD/TRY Kuru: ₺${formatTR(currentRate, 2)}`;
+            }
+        }
+
+        async function fetchRateForDate(dateStr, showMsg = false) {
+            if (!dateStr) return;
+            const today = new Date().toISOString().slice(0, 10);
+            if (dateStr >= today) {
+                await fetchLiveRate();
+                if (showMsg) showToast(`Güncel kur: ₺${formatTR(currentRate, 2)}`);
+                return;
+            }
+            if (!navigator.onLine) {
+                if (showMsg) showToast('Çevrimdışı modda geçmiş kur çekilemez.', true);
+                return;
+            }
+            try {
+                const res = await fetch(`https://api.frankfurter.app/${dateStr}?from=USD&to=TRY`);
+                const data = await res.json();
+                if (data && data.rates && data.rates.TRY) {
+                    const histRate = Number(data.rates.TRY.toFixed(2));
+                    document.getElementById('kur').value = formatTR(histRate, 2);
+                    if (showMsg) showToast(`${dateStr} kuru: ₺${formatTR(histRate, 2)}`);
+                }
+            } catch (e) {
+                if (showMsg) showToast('Bu tarih için kur bulunamadı, elle girebilirsiniz.', true);
+            }
+        }
+
+        // ==========================================
+        // 9. FORM MODU VE SATIR DÜZENLEME
+        // ==========================================
+        function switchFormMode(mode) {
+            document.getElementById('islemTuru').value = mode;
+            const odemeFields = document.querySelectorAll('.odeme-field');
+            const borcFields = document.querySelectorAll('.borc-field');
+            const tabOdeme = document.getElementById('tabOdeme');
+            const tabBorc = document.getElementById('tabBorc');
+
+            if (mode === 'odeme') {
+                odemeFields.forEach(el => el.classList.remove('hidden'));
+                borcFields.forEach(el => el.classList.add('hidden'));
+                tabOdeme.className = 'flex-1 py-2.5 px-3 rounded-xl text-sm font-semibold bg-blue-600 text-white transition';
+                tabBorc.className = 'flex-1 py-2.5 px-3 rounded-xl text-sm font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition';
+            } else {
+                odemeFields.forEach(el => el.classList.add('hidden'));
+                borcFields.forEach(el => el.classList.remove('hidden'));
+                tabBorc.className = 'flex-1 py-2.5 px-3 rounded-xl text-sm font-semibold bg-amber-600 text-white transition';
+                tabOdeme.className = 'flex-1 py-2.5 px-3 rounded-xl text-sm font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition';
+            }
+        }
+
+        function editRow(id) {
+            const row = calculatedRows.find(r => String(r.id) === String(id));
+            if (!row) return;
+
+            document.getElementById('editingId').value = row.id;
+            switchFormMode(row.islem_turu);
+
+            document.getElementById('tarih').value = row.tarih;
+            document.getElementById('aciklama').value = row.aciklama || '';
+            document.getElementById('kur').value = formatTR(row.kur, 2);
+            document.getElementById('aylikTl').value = row.aylik_tl > 0 ? formatTR(row.aylik_tl, 0) : '';
+            document.getElementById('primTl').value = row.prim_tl > 0 ? formatTR(row.prim_tl, 0) : '';
+            document.getElementById('eldenUsd').value = row.elden_usd > 0 ? formatTR(row.elden_usd, 2) : '';
+            document.getElementById('eklenenBorcUsd').value = row.eklenen_borc_usd > 0 ? formatTR(row.eklenen_borc_usd, 2) : '';
+
+            document.getElementById('editBanner').classList.remove('hidden');
+            document.getElementById('cancelEditBtn').classList.remove('hidden');
+            document.getElementById('submitBtn').innerText = 'Değişiklikleri Güncelle';
+            document.getElementById('submitBtn').className = 'w-full sm:w-auto px-6 py-2.5 bg-amber-600 hover:bg-amber-700 text-white font-semibold rounded-xl shadow-xs transition';
+            document.getElementById('formContainer').classList.add('ring-2', 'ring-amber-400');
+            document.getElementById('formContainer').scrollIntoView({ behavior: 'smooth' });
+        }
+
+        function cancelEdit() {
+            document.getElementById('editingId').value = '';
+            document.getElementById('aciklama').value = '';
+            document.getElementById('aylikTl').value = '';
+            document.getElementById('primTl').value = '';
+            document.getElementById('eldenUsd').value = '';
+            document.getElementById('eklenenBorcUsd').value = '';
+            document.getElementById('tarih').valueAsDate = new Date();
+            document.getElementById('kur').value = formatTR(currentRate, 2);
+
+            document.getElementById('editBanner').classList.add('hidden');
+            document.getElementById('cancelEditBtn').classList.add('hidden');
+            document.getElementById('submitBtn').innerText = 'Kaydet ve Hesapla';
+            document.getElementById('submitBtn').className = 'w-full sm:w-auto px-6 py-2.5 bg-slate-900 dark:bg-emerald-600 hover:bg-slate-800 dark:hover:bg-emerald-500 text-white font-semibold rounded-xl shadow-xs transition';
+            document.getElementById('formContainer').classList.remove('ring-2', 'ring-amber-400');
+        }
+
+        // ==========================================
+        // 10. VERİ YÜKLEME, HESAPLAMA VE TABLO RENDER
+        // ==========================================
+        async function loadTransactions(skipQueueSync = false) {
+            if (!skipQueueSync && navigator.onLine && getOfflineQueue().length > 0) {
+                await syncOfflineQueue(false);
+            }
+
+            let fetchedData = null;
+
+            if (navigator.onLine) {
+                try {
+                    const { data, error } = await supabaseClient
+                        .from(TABLE_NAME)
+                        .select('*')
+                        .order('tarih', { ascending: true })
+                        .order('created_at', { ascending: true });
+
+                    if (!error && data) {
+                        fetchedData = data;
+                        saveCachedRows(data);
+                    }
+                } catch (err) {
+                    console.warn('Bulut verisi alınamadı, önbellek kullanılıyor:', err);
+                }
+            }
+
+            if (!fetchedData) {
+                fetchedData = getCachedRows();
+            }
+
+            rawRows = fetchedData;
+            recalculateAndRender();
+        }
+
+        function recalculateAndRender() {
+            const sorted = [...rawRows].sort((a, b) => {
+                if (a.tarih !== b.tarih) return a.tarih.localeCompare(b.tarih);
+                return String(a.created_at || '').localeCompare(String(b.created_at || ''));
+            });
+
+            let runningKalanUsd = 0;
+            let toplamBorcUsd = 0;
+            let toplamOdenenUsd = 0;
+
+            calculatedRows = sorted.map(row => {
+                const kur = Number(row.kur) || 1;
+                const aylikTl = Number(row.aylik_tl) || 0;
+                const primTl = Number(row.prim_tl) || 0;
+                const eldenUsd = Number(row.elden_usd) || 0;
+                const eklenenBorcUsd = Number(row.eklenen_borc_usd) || 0;
+
+                let toplamOdemeUsd = 0;
+
+                if (row.islem_turu === 'borc_ekleme') {
+                    runningKalanUsd += eklenenBorcUsd;
+                    toplamBorcUsd += eklenenBorcUsd;
+                } else {
+                    toplamOdemeUsd = ((aylikTl + primTl) / kur) + eldenUsd;
+                    runningKalanUsd -= toplamOdemeUsd;
+                    toplamOdenenUsd += toplamOdemeUsd;
+                }
+
+                return {
+                    ...row,
+                    toplamOdemeUsd,
+                    kalanUsd: runningKalanUsd,
+                    tlKalan: runningKalanUsd * kur
+                };
+            });
+
+            renderTable();
+            renderSummary(toplamBorcUsd, toplamOdenenUsd, runningKalanUsd);
+        }
+
+        function renderSummary(toplamBorc = 0, toplamOdenen = 0, kalanUsd = 0) {
+            if (calculatedRows.length > 0 && arguments.length === 0) {
+                kalanUsd = calculatedRows[calculatedRows.length - 1].kalanUsd;
+                toplamBorc = calculatedRows.reduce((acc, r) => acc + (Number(r.eklenen_borc_usd) || 0), 0);
+                toplamOdenen = calculatedRows.reduce((acc, r) => acc + r.toplamOdemeUsd, 0);
+            }
+            document.getElementById('summaryKalanUsd').innerText = `$ ${formatTR(kalanUsd, 2)}`;
+            document.getElementById('summaryKalanTl').innerText = `₺ ${formatTR(kalanUsd * currentRate, 0)}`;
+            document.getElementById('summaryOdenenUsd').innerText = `$ ${formatTR(toplamOdenen, 2)}`;
+            document.getElementById('summaryToplamBorcUsd').innerText = `$ ${formatTR(toplamBorc, 2)}`;
+        }
+
+        function renderTable() {
+            const tbody = document.getElementById('tableBody');
+            if (calculatedRows.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="9" class="py-8 text-center text-slate-400">Henüz kayıt yok. Yukarıdaki formdan veya Excel'den ekleyebilirsiniz.</td></tr>`;
+                return;
+            }
+
+            tbody.innerHTML = calculatedRows.map(row => {
+                const tarihFormatted = new Date(row.tarih).toLocaleDateString('tr-TR');
+                const isBorc = row.islem_turu === 'borc_ekleme';
+                const isPendingLocal = String(row.id).startsWith('local_');
+
+                let aylikNotHtml = '';
+                if (isBorc) {
+                    aylikNotHtml = `<span class="font-bold text-amber-700 dark:text-amber-400">${row.aciklama || 'BORÇ EKLEME'} (+$${formatTR(row.eklenen_borc_usd, 0)})</span>`;
+                } else if (row.aylik_tl > 0) {
+                    aylikNotHtml = `₺ ${formatTR(row.aylik_tl, 0)} ${row.aciklama ? `<span class="text-slate-500 dark:text-slate-400">(${row.aciklama})</span>` : ''}`;
+                } else {
+                    aylikNotHtml = `<span class="font-semibold text-slate-700 dark:text-slate-200">${row.aciklama || '-'}</span>`;
+                }
+
+                if (isPendingLocal) {
+                    aylikNotHtml += ` <span class="inline-block ml-1 px-1.5 py-0.5 text-[10px] rounded bg-amber-200 text-amber-900 font-bold">Kuyrukta</span>`;
+                }
+
+                return `
+                    <tr class="${isBorc ? 'bg-amber-50/70 dark:bg-amber-950/30' : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'} transition-colors">
+                        <td class="py-2.5 px-3 border-r border-slate-200 dark:border-slate-800 font-medium">${tarihFormatted}</td>
+                        <td class="py-2.5 px-3 border-r border-slate-200 dark:border-slate-800">${aylikNotHtml}</td>
+                        <td class="py-2.5 px-3 border-r border-slate-200 dark:border-slate-800 text-right">${row.prim_tl > 0 ? '₺ ' + formatTR(row.prim_tl, 0) : ''}</td>
+                        <td class="py-2.5 px-3 border-r border-slate-200 dark:border-slate-800 text-right">${!isBorc ? formatTR(row.kur, 2) : ''}</td>
+                        <td class="py-2.5 px-3 border-r border-slate-200 dark:border-slate-800 text-right">${row.elden_usd > 0 ? '$ ' + formatTR(row.elden_usd, 2) : ''}</td>
+                        <td class="py-2.5 px-3 border-r border-slate-200 dark:border-slate-800 text-right font-medium text-emerald-700 dark:text-emerald-400">${row.toplamOdemeUsd > 0 ? '$ ' + formatTR(row.toplamOdemeUsd, 2) : ''}</td>
+                        <td class="py-2.5 px-3 border-r border-slate-200 dark:border-slate-800 text-right font-bold text-blue-700 dark:text-blue-300 bg-blue-50/50 dark:bg-blue-950/30">$ ${formatTR(row.kalanUsd, 0)}</td>
+                        <td class="py-2.5 px-3 border-r border-slate-200 dark:border-slate-800 text-right font-semibold">${!isBorc ? '₺ ' + formatTR(row.tlKalan, 0) : '-'}</td>
+                        <td class="py-2.5 px-3 text-center">
+                            <div class="flex items-center justify-center gap-1.5">
+                                <button type="button" onclick="editRow('${row.id}')" class="px-2.5 py-1 bg-blue-50 dark:bg-blue-900/40 hover:bg-blue-100 text-blue-700 dark:text-blue-300 rounded-lg text-xs font-semibold">Düzenle</button>
+                                <button type="button" onclick="deleteRow('${row.id}')" class="px-2.5 py-1 bg-rose-50 dark:bg-rose-900/40 hover:bg-rose-100 text-rose-700 dark:text-rose-300 rounded-lg text-xs font-semibold">Sil</button>
+                            </div>
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        // ==========================================
+        // 11. KAYDETME, GÜNCELLEME VE SİLME (Çevrimdışı Destekli)
+        // ==========================================
+        async function handleFormSubmit(e) {
+            e.preventDefault();
+            const btn = document.getElementById('submitBtn');
+            btn.disabled = true;
+
+            const editingId = document.getElementById('editingId').value;
+            const islemTuru = document.getElementById('islemTuru').value;
+            const payload = {
+                tarih: document.getElementById('tarih').value,
+                islem_turu: islemTuru,
+                aciklama: document.getElementById('aciklama').value.trim(),
+                kur: parseTRNumber(document.getElementById('kur').value) || currentRate,
+                aylik_tl: islemTuru === 'odeme' ? parseTRNumber(document.getElementById('aylikTl').value) : 0,
+                prim_tl: islemTuru === 'odeme' ? parseTRNumber(document.getElementById('primTl').value) : 0,
+                elden_usd: islemTuru === 'odeme' ? parseTRNumber(document.getElementById('eldenUsd').value) : 0,
+                eklenen_borc_usd: islemTuru === 'borc_ekleme' ? parseTRNumber(document.getElementById('eklenenBorcUsd').value) : 0
+            };
+
+            let savedOnline = false;
+
+            if (navigator.onLine && !String(editingId).startsWith('local_')) {
+                try {
+                    if (editingId) {
+                        const { error } = await supabaseClient.from(TABLE_NAME).update(payload).eq('id', editingId);
+                        if (error) throw error;
+                    } else {
+                        const { error } = await supabaseClient.from(TABLE_NAME).insert([payload]);
+                        if (error) throw error;
+                    }
+                    savedOnline = true;
+                } catch (err) {
+                    console.warn('Çevrimiçi kayıt başarısız, kuyruğa alınıyor:', err);
+                }
+            }
+
+            if (!savedOnline) {
+                if (editingId) {
+                    rawRows = rawRows.map(r => String(r.id) === String(editingId) ? { ...r, ...payload } : r);
+                    enqueueOfflineAction({ type: 'update', id: editingId, payload });
+                } else {
+                    const tempId = 'local_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+                    rawRows.push({ id: tempId, created_at: new Date().toISOString(), ...payload });
+                    enqueueOfflineAction({ type: 'insert', tempId, payload });
+                }
+                saveCachedRows(rawRows);
+                recalculateAndRender();
+                showToast('Çevrimdışı kaydedildi, internet gelince eşitlenecek');
+            } else {
+                showToast(editingId ? 'Kayıt güncellendi' : 'Kayıt eklendi');
+                await loadTransactions(true);
+            }
+
+            btn.disabled = false;
+            cancelEdit();
+        }
+
+        function deleteRow(id) {
+            showCustomConfirm('Satırı Sil', 'Bu satırı silmek istediğinize emin misiniz?', async () => {
+                let deletedOnline = false;
+
+                if (navigator.onLine && !String(id).startsWith('local_')) {
+                    try {
+                        const { error } = await supabaseClient.from(TABLE_NAME).delete().eq('id', id);
+                        if (error) throw error;
+                        deletedOnline = true;
+                    } catch (err) {
+                        console.warn('Çevrimiçi silme başarısız, kuyruğa alınıyor:', err);
+                    }
+                }
+
+                if (!deletedOnline) {
+                    rawRows = rawRows.filter(r => String(r.id) !== String(id));
+                    saveCachedRows(rawRows);
+                    enqueueOfflineAction({ type: 'delete', id });
+                    recalculateAndRender();
+                    showToast('Çevrimdışı silindi, internet gelince eşitlenecek');
+                } else {
+                    showToast('Kayıt silindi');
+                    await loadTransactions(true);
+                }
+            });
+        }
+
+        // ==========================================
+        // 12. EXCEL İÇE / DIŞA AKTARMA & PDF PAYLAŞIM
+        // ==========================================
+        function exportToExcel() {
+            const rows = calculatedRows.map(r => ({
+                'TARİH': r.tarih,
+                'İŞLEM TÜRÜ': r.islem_turu === 'borc_ekleme' ? 'Borç Ekleme' : 'Ödeme',
+                'AÇIKLAMA': r.aciklama || '',
+                'AYLIK (TL)': r.aylik_tl || 0,
+                'PRİM (TL)': r.prim_tl || 0,
+                'KUR': r.kur || 0,
+                'ELDEN ($)': r.elden_usd || 0,
+                'EKLENEN BORÇ ($)': r.eklenen_borc_usd || 0,
+                'T.ÖDEME ($)': Number(r.toplamOdemeUsd.toFixed(2)),
+                'KALAN ($)': Number(r.kalanUsd.toFixed(2)),
+                'TL KALAN': Math.round(r.tlKalan)
+            }));
+            const ws = XLSX.utils.json_to_sheet(rows);
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, 'Borc_Takip');
+            XLSX.writeFile(wb, `Dolar_Borc_Takip_${new Date().toISOString().slice(0, 10)}.xlsx`);
+            showToast('Excel dosyası indirildi');
+        }
+
+        function normalizeExcelDate(val) {
+            if (!val) return new Date().toISOString().slice(0, 10);
+            if (typeof val === 'number') {
+                const dateObj = new Date(Math.round((val - 25569) * 86400 * 1000));
+                return dateObj.toISOString().slice(0, 10);
+            }
+            const str = String(val).trim();
+            if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+            const trMatch = str.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4})$/);
+            if (trMatch) {
+                return `${trMatch[3]}-${trMatch[2].padStart(2, '0')}-${trMatch[1].padStart(2, '0')}`;
+            }
+            return new Date().toISOString().slice(0, 10);
+        }
+
+        function handleExcelImport(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = async function (e) {
+                try {
+                    const data = new Uint8Array(e.target.result);
+                    const workbook = XLSX.read(data, { type: 'array' });
+                    const sheet = workbook.Sheets[workbook.SheetNames[0]];
+                    const jsonRows = XLSX.utils.sheet_to_json(sheet);
+
+                    if (!jsonRows || jsonRows.length === 0) {
+                        showToast('Excel dosyası boş veya okunamadı.', true);
+                        return;
+                    }
+
+                    const newPayloads = jsonRows.map(item => {
+                        const eklenenBorc = parseTRNumber(item['EKLENEN BORÇ ($)'] || item['EKLENEN BORÇ'] || 0);
+                        const isBorc = eklenenBorc > 0 || String(item['İŞLEM TÜRÜ'] || '').toLowerCase().includes('borç');
+                        return {
+                            tarih: normalizeExcelDate(item['TARİH'] || item['Tarih']),
+                            islem_turu: isBorc ? 'borc_ekleme' : 'odeme',
+                            aciklama: String(item['AÇIKLAMA'] || item['Açıklama'] || item['AYLIK / NOT'] || '').trim(),
+                            aylik_tl: isBorc ? 0 : parseTRNumber(item['AYLIK (TL)'] || item['AYLIK'] || 0),
+                            prim_tl: isBorc ? 0 : parseTRNumber(item['PRİM (TL)'] || item['PRİM'] || 0),
+                            kur: parseTRNumber(item['KUR'] || item['Kur']) || currentRate,
+                            elden_usd: isBorc ? 0 : parseTRNumber(item['ELDEN ($)'] || item['ELDEN'] || 0),
+                            eklenen_borc_usd: isBorc ? eklenenBorc : 0
+                        };
+                    });
+
+                    showCustomConfirm(
+                        'Excel İçe Aktar',
+                        `${newPayloads.length} adet satır içe aktarılacak. Onaylıyor musunuz?`,
+                        async () => {
+                            if (navigator.onLine) {
+                                const { error } = await supabaseClient.from(TABLE_NAME).insert(newPayloads);
+                                if (!error) {
+                                    showToast(`${newPayloads.length} kayıt başarıyla içe aktarıldı`);
+                                    await loadTransactions(true);
+                                    return;
+                                }
+                            }
+                            newPayloads.forEach((p, idx) => {
+                                const tempId = 'local_' + Date.now() + '_' + idx;
+                                rawRows.push({ id: tempId, created_at: new Date().toISOString(), ...p });
+                                enqueueOfflineAction({ type: 'insert', tempId, payload: p });
+                            });
+                            saveCachedRows(rawRows);
+                            recalculateAndRender();
+                            showToast(`${newPayloads.length} kayıt çevrimdışı kuyruğa eklendi`);
+                        }
+                    );
+                } catch (err) {
+                    showToast('Excel okuma hatası: ' + err.message, true);
+                } finally {
+                    event.target.value = '';
+                }
+            };
+            reader.readAsArrayBuffer(file);
+        }
+
+        async function exportToPDF() {
+            const { jsPDF } = window.jspdf;
+            const doc = new jsPDF('l', 'pt', 'a4');
+            doc.setFontSize(14);
+            doc.text('Dolar Borc Takip Cizelgesi', 40, 40);
+
+            const tableData = calculatedRows.map(r => [
+                new Date(r.tarih).toLocaleDateString('tr-TR'),
+                r.islem_turu === 'borc_ekleme'
+                    ? `${r.aciklama || 'BORC EKLEME'} (+$${formatTR(r.eklenen_borc_usd, 0)})`
+                    : (r.aylik_tl > 0 ? formatTR(r.aylik_tl, 0) + ' TL' : (r.aciklama || '-')),
+                r.prim_tl > 0 ? formatTR(r.prim_tl, 0) + ' TL' : '-',
+                formatTR(r.kur, 2),
+                r.elden_usd > 0 ? '$ ' + formatTR(r.elden_usd, 2) : '-',
+                r.toplamOdemeUsd > 0 ? '$ ' + formatTR(r.toplamOdemeUsd, 2) : '-',
+                '$ ' + formatTR(r.kalanUsd, 0),
+                formatTR(r.tlKalan, 0) + ' TL'
+            ]);
+
+            doc.autoTable({
+                startY: 55,
+                head: [['TARIH', 'AYLIK / NOT', 'PRIM', 'KUR', 'ELDEN $', 'T.ODEME ($)', 'KALAN $', 'TL KALAN']],
+                body: tableData,
+                styles: { fontSize: 9 }
+            });
+
+            const fileName = `Dolar_Borc_Takip_${new Date().toISOString().slice(0, 10)}.pdf`;
+            const pdfBlob = doc.output('blob');
+            const pdfFile = new File([pdfBlob], fileName, { type: 'application/pdf' });
+
+            // iOS Safari Web Share API Desteği
+            if (navigator.canShare && navigator.canShare({ files: [pdfFile] })) {
+                try {
+                    await navigator.share({
+                        files: [pdfFile],
+                        title: 'Dolar Borç Takip Çizelgesi'
+                    });
+                    showToast('PDF paylaşıldı');
+                    return;
+                } catch (err) {
+                    if (err.name === 'AbortError') return;
+                }
+            }
+
+            doc.save(fileName);
+            showToast('PDF dosyası indirildi');
+        }
+
+        // UYGULAMAYI BAŞLAT
+        initPin();
+    </script>
+</body>
+</html>
